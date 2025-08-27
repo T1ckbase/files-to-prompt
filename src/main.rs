@@ -1,6 +1,9 @@
+use std::env;
 use std::fs;
+use std::io::IsTerminal;
 use std::io::{self, BufRead};
 use std::path::Path;
+use std::process;
 
 /// Processes a single file path, reading its content and formatting it as a Markdown code block.
 ///
@@ -58,38 +61,61 @@ fn get_language_from_path(path: &Path) -> &str {
 }
 
 fn main() {
-    // Get a handle to standard input and lock it for efficient reading.
-    let stdin = io::stdin();
+    // Collect command-line arguments, skipping the program name itself.
+    let args: Vec<String> = env::args().skip(1).collect();
     let mut is_first_block = true;
 
-    // Iterate over each line from stdin.
-    for line in stdin.lock().lines() {
-        // Each line should be a file path.
-        let path_str = match line {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("Error reading from stdin: {}", e);
+    // The core logic: process arguments if they exist, otherwise try stdin.
+    if !args.is_empty() {
+        // --- Mode 1: Process command-line arguments ---
+        for path_str in args {
+            if !is_first_block {
+                println!();
+            }
+            is_first_block = false;
+
+            match process_file(&path_str) {
+                Ok(output) => println!("{}", output),
+                Err(e) => eprintln!("Error processing '{}': {}", path_str, e),
+            }
+        }
+    } else if !std::io::stdin().is_terminal() {
+        // --- Mode 2: Process piped stdin ---
+        // If it's NOT a tty, it means data is being piped in.
+        let stdin = io::stdin();
+        for line in stdin.lock().lines() {
+            let path_str = match line {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("Error reading from stdin: {}", e);
+                    continue;
+                }
+            };
+
+            let trimmed_path = path_str.trim();
+            if trimmed_path.is_empty() {
                 continue;
             }
-        };
 
-        let trimmed_path = path_str.trim();
-        if trimmed_path.is_empty() {
-            continue;
-        }
+            if !is_first_block {
+                println!();
+            }
+            is_first_block = false;
 
-        // Add a newline to separate code blocks, but not before the first one.
-        if !is_first_block {
-            println!();
+            match process_file(trimmed_path) {
+                Ok(output) => println!("{}", output),
+                Err(e) => eprintln!("Error processing '{}': {}", trimmed_path, e),
+            }
         }
-        is_first_block = false;
-
-        // Process the file. If successful, print the Markdown block to stdout.
-        // If an error occurs (e.g., file not found), print the error to stderr
-        // and continue to the next line.
-        match process_file(trimmed_path) {
-            Ok(output) => println!("{}", output),
-            Err(e) => eprintln!("Error processing '{}': {}", trimmed_path, e),
-        }
+    } else {
+        // --- No Input: Exit with a usage message ---
+        // No arguments were provided, and stdin is an interactive terminal,
+        // so we have no input.
+        eprintln!("Error: No input provided.");
+        eprintln!("\nUsage:");
+        eprintln!("  files-to-prompt <file1> <file2> ...");
+        eprintln!("\nOr pipe file paths via stdin:");
+        eprintln!("  find . -name \"*.rs\" | files-to-prompt");
+        process::exit(1);
     }
 }
